@@ -1,7 +1,10 @@
+using System.Collections.Generic;
+
 namespace ScioChess.Chess;
 
-struct BoardStatus
+public struct BoardState
 {
+	public int playerToMove;
 	public int enPassantSquare;
 	public int hmSincePawn, numMoves;
 	public bool canCastleKW, canCastleQW, canCastleKB, canCastleQB;
@@ -33,26 +36,28 @@ public class Board
 	const int A8 = 21;
 	const int H8 = 28;
 
+	//castles
+	const int W_KCAST = (W_KINGPOS & 0xFF) << 24 | (W_KCSQ & 0xFF) << 16;
+	const int W_QCAST = (W_KINGPOS & 0xFF) << 24 | (W_QCSQ & 0xFF) << 16;
+	const int B_KCAST = (B_KINGPOS & 0xFF) << 24 | (B_KCSQ & 0xFF) << 16;
+	const int B_QCAST = (B_KINGPOS & 0xFF) << 24 | (B_QCSQ & 0xFF) << 16;
+
 	//move flags
-	const int F_EP = 0x8000;
+	const int F_EP = 0x4000;
 	const int F_CP = 0x3C00;
-	const int F_WKC = 0x400;
-	const int F_WQC = 0x200;
-	const int F_BKC = 0x100;
-	const int F_BQC = 0x80;
-	const int F_MP = 0x400;
+	const int F_WKC = 0x200;
+	const int F_WQC = 0x100;
+	const int F_BKC = 0x80;
+	const int F_BQC = 0x40;
 	const int F_MK = 0x20;
-	const int F_DMP = 0x10;
-	const int F_PRN = 0x8;
-	const int F_PRB = 0x4;
-	const int F_PRR = 0x2;
-	const int F_PRQ = 0x1;
+	const int F_PDM = 0x8;
+	const int F_PP = 0x7;
 
 	public const string startPos = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
-	int[] board;
-	int playerToMove;
-	BoardStatus status;
+	public int[] board;
+	public BoardState boardState;
+	public Stack<BoardState> boardStates;
 
 	/*
 		move structure
@@ -60,29 +65,23 @@ public class Board
 		8 - 15 target square
 		17 en passant
 		18 - 21 captured piece
-		22 W K castle
-		23 W Q castle
-		24 B K castle
-		25 B Q castle
-		26 K moved
-		27 P double move
-		28 promote N
-		29 promote B
-		30 promote R
-		31 (last) promote Q
+		22 - 26 0
+		28 P double move
+		29 - 31 promoted piece
 	*/
 
 	public Board()
 	{
 		board = new int[120];
+		boardStates = new();
 	}
 
-	int SquareToIndex(int i) => (i / 8 + 2) * 10 + i % 8 + 1;
+	public int SquareToIndex(int i) => (i / 8 + 2) * 10 + i % 8 + 1;
 	int IndexToSquare(int s) => s / 10 * 8 + s % 10 - 17; //h1 h2 ... h8 g1 g2 ...
-	string SquareToStr(int s) => $"{(char) ('a' + s % 8)}{8 - s / 8}";
-	int StrToSquareIndex(string s) => SquareToIndex((s[0] - 'a' + 1) * 8 + (s[1] - '0'));
-	bool IsFriendlyPiece(int s, int p) => Math.Sign(s) == p;
-	bool IsEnemyPiece(int s, int p) => Math.Sign(s) == -p;
+	public string SquareToStr(int s) => $"{(char) ('a' + (s % 8))}{8 - s / 8}";
+	public int StrToSquareIndex(string s) => SquareToIndex((s[0] - 'a') + (8 - (s[1] - '0')) * 8);
+	bool IsFriendlyPiece(int s, int p) => (p == WHITE && s > 0) || (p == BLACK && p < 0);
+	bool IsEnemyPiece(int s, int p) => (p == WHITE && s < 0) || (p == BLACK && p > 0);
 
 	public void SetPosition(string fen)
 	{
@@ -151,31 +150,31 @@ public class Board
 			}
 		}
 
-		playerToMove = tokens[1] == "b" ? BLACK : WHITE;
+		boardState.playerToMove = tokens[1] == "b" ? BLACK : WHITE;
 
 		foreach (char c in tokens[2])
 		{
 			if (c == '-')
 			{
-				status.canCastleKW = false;
-				status.canCastleQW = false;
-				status.canCastleKB = false;
-				status.canCastleQB = false;
+				boardState.canCastleKW = false;
+				boardState.canCastleQW = false;
+				boardState.canCastleKB = false;
+				boardState.canCastleQB = false;
 				break;
 			}
 
-			if (c == 'K') status.canCastleKW = true;
-			if (c == 'Q') status.canCastleQW = true;
-			if (c == 'k') status.canCastleKB = true;
-			if (c == 'q') status.canCastleQB = true;
+			if (c == 'K') boardState.canCastleKW = true;
+			if (c == 'Q') boardState.canCastleQW = true;
+			if (c == 'k') boardState.canCastleKB = true;
+			if (c == 'q') boardState.canCastleQB = true;
 		}
 
-		//status.enPassantSquare = 
+		//boardState.enPassantSquare =
 	}
 
 	public void DrawBoard()
 	{
-		for (int i = 2; i < 10; i++)
+		/*for (int i = 2; i < 10; i++)
 		{
 			for (int j = 1; j < 9; j++)
 			{
@@ -224,21 +223,133 @@ public class Board
 			}
 			Console.Write('\n');
 		}
+		Console.WriteLine($"cw {boardState.canCastleKW} {boardState.canCastleQW}");
+		Console.WriteLine($"cb {boardState.canCastleKB} {boardState.canCastleQB}");*/
+
+		for (int i = 0; i < 12; i++)
+		{
+			for (int j = 0; j < 10; j++)
+			{
+				switch (board[i * 10 + j])
+				{
+					case 0:
+						Console.Write('.');
+						break;
+					case PAWN:
+						Console.Write('P');
+						break;
+					case -PAWN:
+						Console.Write('p');
+						break;
+					case KNIGHT:
+						Console.Write('N');
+						break;
+					case -KNIGHT:
+						Console.Write('n');
+						break;
+					case BISHOP:
+						Console.Write('B');
+						break;
+					case -BISHOP:
+						Console.Write('b');
+						break;
+					case ROOK:
+						Console.Write('R');
+						break;
+					case -ROOK:
+						Console.Write('r');
+						break;
+					case QUEEN:
+						Console.Write('Q');
+						break;
+					case -QUEEN:
+						Console.Write('q');
+						break;
+					case KING:
+						Console.Write('K');
+						break;
+					case -KING:
+						Console.Write('k');
+						break;
+					case 9:
+						Console.Write("_");
+						break;
+				}
+			}
+			Console.WriteLine();
+		}
+		Console.WriteLine();
 	}
 
-	public List<int> GenerateLegalMoves()
+	public void DrawBoard(int[] sq)
+	{
+		for (int i = 2; i < 10; i++)
+		{
+			for (int j = 1; j < 9; j++)
+			{
+				switch (sq[i * 10 + j])
+				{
+					case 0:
+						Console.Write('.');
+						break;
+					case PAWN:
+						Console.Write('P');
+						break;
+					case -PAWN:
+						Console.Write('p');
+						break;
+					case KNIGHT:
+						Console.Write('N');
+						break;
+					case -KNIGHT:
+						Console.Write('n');
+						break;
+					case BISHOP:
+						Console.Write('B');
+						break;
+					case -BISHOP:
+						Console.Write('b');
+						break;
+					case ROOK:
+						Console.Write('R');
+						break;
+					case -ROOK:
+						Console.Write('r');
+						break;
+					case QUEEN:
+						Console.Write('Q');
+						break;
+					case -QUEEN:
+						Console.Write('q');
+						break;
+					case KING:
+						Console.Write('K');
+						break;
+					case -KING:
+						Console.Write('k');
+						break;
+				}
+			}
+			Console.Write('\n');
+		}
+		Console.WriteLine($"cw {boardState.canCastleKW} {boardState.canCastleQW}");
+		Console.WriteLine($"cb {boardState.canCastleKB} {boardState.canCastleQB}");
+
+	}
+
+	public List<int> GenerateLegalMoves(int p)
 	{
 		List<int> moves = [];
 
 		//pseudo-legal
 		for (int i = 0; i < 120; i++)
 		{
-			if (board[i] == 9) continue;
+			if (board[i] == 9 || board[i] == EMPTY) continue;
 
-			switch (board[i])
+			switch (p == WHITE ? board[i] : -board[i])
 			{
 				case PAWN:
-					if (playerToMove == BLACK)
+					if (p == BLACK)
 					{
 						//regular
 						if (board[i + 10] == EMPTY)
@@ -248,40 +359,33 @@ public class Board
 							//double move
 							if (i / 10 == 3 && board[i + 20] == EMPTY)
 							{
-								moves.Add((i & 0xFF) << 24 | (i + 20) << 16 | F_DMP);
+								moves.Add((i & 0xFF) << 24 | (i + 20) << 16 | F_PDM);
 							}
 						}
 
 						//captures
-						if (board[i + 9] > 0 && board[i + 9] != 9)
+						if (board[i + 9] != 9 && IsEnemyPiece(board[i + 9], p))
 						{
-							moves.Add((i & 0xFF) << 24 | ((i + 9) & 0xFF) << 16 | (Math.Abs(board[i + 9]) & 0x07) << 10);
+							moves.Add((i & 0xFF) << 24 | ((i + 9) & 0xFF) << 16 | (Math.Abs(board[i + 9]) & 0x07) << 10);Console.WriteLine("aaaaa");
 						}
-						if (board[i + 11] > 0 && board[i + 11] != 9)
+						if (board[i + 11] != 9 && IsEnemyPiece(board[i + 11], p))
 						{
-							moves.Add((i & 0xFF) << 24 | ((i + 11) & 0xFF) << 16 | (Math.Abs(board[i + 11]) & 0x07) << 10);
+							moves.Add((i & 0xFF) << 24 | ((i + 11) & 0xFF) << 16 | (Math.Abs(board[i + 11]) & 0x07) << 10);Console.WriteLine("aaaaa");
 						}
 
 						//en passant
-						if (status.enPassantSquare / 10 == i / 10 + 1)
+						if (boardState.enPassantSquare / 10 == i / 10 + 1)
 						{
-							if (status.enPassantSquare % 10 + 1 == i % 10)
-							{
-								moves.Add((i & 0xFF) << 24 | ((i + 9) & 0xFF) << 16 | 1 << 10);
-							}
-							else if (status.enPassantSquare % 10 - 1 == i % 10)
-							{
-								moves.Add((i & 0xFF) << 24 | ((i + 11) & 0xFF) << 16 | 1 << 10);
-							}
+							moves.Add((i & 0xFF) << 24 | (boardState.enPassantSquare & 0xFF) << 16 | 1 << 14);
 						}
 
 						//promotion
 						if (i / 10 == 8 && i + 10 == EMPTY)
 						{
-							moves.Add((i & 0xFF) << 24 | ((i + 10) & 0xFF) << 16 | F_PRN);
-							moves.Add((i & 0xFF) << 24 | ((i + 10) & 0xFF) << 16 | F_PRB);
-							moves.Add((i & 0xFF) << 24 | ((i + 10) & 0xFF) << 16 | F_PRR);
-							moves.Add((i & 0xFF) << 24 | ((i + 10) & 0xFF) << 16 | F_PRQ);
+							moves.Add((i & 0xFF) << 24 | ((i + 10) & 0xFF) << 16 | KNIGHT);
+							moves.Add((i & 0xFF) << 24 | ((i + 10) & 0xFF) << 16 | BISHOP);
+							moves.Add((i & 0xFF) << 24 | ((i + 10) & 0xFF) << 16 | ROOK);
+							moves.Add((i & 0xFF) << 24 | ((i + 10) & 0xFF) << 16 | QUEEN);
 						}
 					}
 					else
@@ -292,7 +396,7 @@ public class Board
 
 							if (i / 10 == 8 && board[i - 20] == EMPTY)
 							{
-								moves.Add((i & 0xFF) << 24 | (i - 20) << 16 | F_DMP);
+								moves.Add((i & 0xFF) << 24 | (i - 20) << 16 | F_PDM);
 							}
 						}
 
@@ -305,51 +409,44 @@ public class Board
 							moves.Add((i & 0xFF) << 24 | ((i - 11) & 0xFF) << 16 | (Math.Abs(board[i - 11]) & 0x07) << 10);
 						}
 
-						if (status.enPassantSquare / 10 == i / 10 - 1)
+						if (boardState.enPassantSquare / 10 == i / 10 - 1)
 						{
-							if (status.enPassantSquare % 10 + 1 == i % 10)
-							{
-								moves.Add((i & 0xFF) << 24 | ((i - 11) & 0xFF) << 16 | 1 << 10);
-							}
-							else if (status.enPassantSquare % 10 - 1 == i % 10)
-							{
-								moves.Add((i & 0xFF) << 24 | ((i - 9) & 0xFF) << 16 | 1 << 10);
-							}
+							moves.Add((i & 0xFF) << 24 | (boardState.enPassantSquare & 0xFF) << 16 | 1 << 14);
 						}
 
 						if (i / 10 == 3 && i - 10 == EMPTY)
 						{
-							moves.Add((i & 0xFF) << 24 | ((i - 10) & 0xFF) << 16 | F_PRN);
-							moves.Add((i & 0xFF) << 24 | ((i - 10) & 0xFF) << 16 | F_PRB);
-							moves.Add((i & 0xFF) << 24 | ((i - 10) & 0xFF) << 16 | F_PRR);
-							moves.Add((i & 0xFF) << 24 | ((i - 10) & 0xFF) << 16 | F_PRQ);
+							moves.Add((i & 0xFF) << 24 | ((i - 10) & 0xFF) << 16 | KNIGHT);
+							moves.Add((i & 0xFF) << 24 | ((i - 10) & 0xFF) << 16 | BISHOP);
+							moves.Add((i & 0xFF) << 24 | ((i - 10) & 0xFF) << 16 | ROOK);
+							moves.Add((i & 0xFF) << 24 | ((i - 10) & 0xFF) << 16 | QUEEN);
 						}
 					}
 					break;
 				case KNIGHT:
-					if (board[i + 8] != 9 && !IsFriendlyPiece(board[i + 8], playerToMove)) moves.Add((i & 0xFF) << 24 | ((i + 8) & 0xFF) << 16 | (Math.Abs(board[i + 8]) & 0x07) << 10);
-					if (board[i - 8] != 9 && !IsFriendlyPiece(board[i - 8], playerToMove)) moves.Add((i & 0xFF) << 24 | ((i - 8) & 0xFF) << 16 | (Math.Abs(board[i - 8]) & 0x07) << 10);
-					if (board[i + 12] != 9 && !IsFriendlyPiece(board[i + 12], playerToMove)) moves.Add((i & 0xFF) << 24 | ((i + 12) & 0xFF) << 16 | (Math.Abs(board[i + 12]) & 0x07) << 10);
-					if (board[i - 12] != 9 && !IsFriendlyPiece(board[i - 12], playerToMove)) moves.Add((i & 0xFF) << 24 | ((i - 12) & 0xFF) << 16 | (Math.Abs(board[i - 12]) & 0x07) << 10);
-					if (board[i + 19] != 9 && !IsFriendlyPiece(board[i + 19], playerToMove)) moves.Add((i & 0xFF) << 24 | ((i + 19) & 0xFF) << 16 | (Math.Abs(board[i + 19]) & 0x07) << 10);
-					if (board[i - 19] != 9 && !IsFriendlyPiece(board[i - 19], playerToMove)) moves.Add((i & 0xFF) << 24 | ((i - 19) & 0xFF) << 16 | (Math.Abs(board[i - 19]) & 0x07) << 10);
-					if (board[i + 21] != 9 && !IsFriendlyPiece(board[i + 21], playerToMove)) moves.Add((i & 0xFF) << 24 | ((i + 21) & 0xFF) << 16 | (Math.Abs(board[i + 21]) & 0x07) << 10);
-					if (board[i - 21] != 9 && !IsFriendlyPiece(board[i - 21], playerToMove)) moves.Add((i & 0xFF) << 24 | ((i - 21) & 0xFF) << 16 | (Math.Abs(board[i - 21]) & 0x07) << 10);
+					if (board[i + 8] == EMPTY || IsEnemyPiece(board[i + 8], p)) moves.Add((i & 0xFF) << 24 | ((i + 8) & 0xFF) << 16 | (Math.Abs(board[i + 8]) & 0x07) << 10);
+					if (board[i - 8] == EMPTY || IsEnemyPiece(board[i - 8], p)) moves.Add((i & 0xFF) << 24 | ((i - 8) & 0xFF) << 16 | (Math.Abs(board[i - 8]) & 0x07) << 10);
+					if (board[i + 12] == EMPTY || IsEnemyPiece(board[i + 12], p)) moves.Add((i & 0xFF) << 24 | ((i + 12) & 0xFF) << 16 | (Math.Abs(board[i + 12]) & 0x07) << 10);
+					if (board[i - 12] == EMPTY || IsEnemyPiece(board[i - 12], p)) moves.Add((i & 0xFF) << 24 | ((i - 12) & 0xFF) << 16 | (Math.Abs(board[i - 12]) & 0x07) << 10);
+					if (board[i + 19] == EMPTY || IsEnemyPiece(board[i + 19], p)) moves.Add((i & 0xFF) << 24 | ((i + 19) & 0xFF) << 16 | (Math.Abs(board[i + 19]) & 0x07) << 10);
+					if (board[i - 19] == EMPTY || IsEnemyPiece(board[i - 19], p)) moves.Add((i & 0xFF) << 24 | ((i - 19) & 0xFF) << 16 | (Math.Abs(board[i - 19]) & 0x07) << 10);
+					if (board[i + 21] == EMPTY || IsEnemyPiece(board[i + 21], p)) moves.Add((i & 0xFF) << 24 | ((i + 21) & 0xFF) << 16 | (Math.Abs(board[i + 21]) & 0x07) << 10);
+					if (board[i - 21] == EMPTY || IsEnemyPiece(board[i - 21], p)) moves.Add((i & 0xFF) << 24 | ((i - 21) & 0xFF) << 16 | (Math.Abs(board[i - 21]) & 0x07) << 10);
 					break;
 				case ROOK:
 					for (int j = -1; j <= 1; j += 2)
 					{
 						for (int _i = 1; board[i + _i * j] != 9; _i++)
 						{
-							if (IsFriendlyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsFriendlyPiece(board[i + _i * j], p)) break;
 							moves.Add((i & 0xFF) << 24 | ((i + _i * j) & 0xFF) << 16 | (Math.Abs(board[i + _i * j]) & 0x07) << 10);
-							if (IsEnemyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsEnemyPiece(board[i + _i * j], p)) break;
 						}
 						for (int _i = 10; board[i + _i * j] != 9; _i += 10)
 						{
-							if (IsFriendlyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsFriendlyPiece(board[i + _i * j], p)) break;
 							moves.Add((i & 0xFF) << 24 | ((i + _i * j) & 0xFF) << 16 | (Math.Abs(board[i + _i * j]) & 0x07) << 10);
-							if (IsEnemyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsEnemyPiece(board[i + _i * j], p)) break;
 						}
 					}
 					break;
@@ -358,15 +455,17 @@ public class Board
 					{
 						for (int _i = 11; board[i + _i * j] != 9; _i += 11)
 						{
-							if (IsFriendlyPiece(board[i + _i * j], playerToMove)) break;
+							Console.WriteLine($"{j} {SquareToStr(IndexToSquare(i+_i*j))} {board[i+_i*j]}");
+							if (IsFriendlyPiece(board[i + _i * j], p)) break;
 							moves.Add((i & 0xFF) << 24 | ((i + _i * j) & 0xFF) << 16 | (Math.Abs(board[i + _i * j]) & 0x07) << 10);
-							if (IsEnemyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsEnemyPiece(board[i + _i * j], p)) break;
 						}
 						for (int _i = 9; board[i + _i * j] != 9; _i += 9)
 						{
-							if (IsFriendlyPiece(board[i + _i * j], playerToMove)) break;
+							Console.WriteLine($"{j} {SquareToStr(IndexToSquare(i+_i*j))} {board[i+_i*j]}");
+							if (IsFriendlyPiece(board[i + _i * j], p)) break;
 							moves.Add((i & 0xFF) << 24 | ((i + _i * j) & 0xFF) << 16 | (Math.Abs(board[i + _i * j]) & 0x07) << 10);
-							if (IsEnemyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsEnemyPiece(board[i + _i * j], p)) break;
 						}
 					}
 					break;
@@ -375,27 +474,27 @@ public class Board
 					{
 						for (int _i = 1; board[i + _i * j] != 9; _i++)
 						{
-							if (IsFriendlyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsFriendlyPiece(board[i + _i * j], p)) break;
 							moves.Add((i & 0xFF) << 24 | ((i + _i * j) & 0xFF) << 16 | (Math.Abs(board[i + _i * j]) & 0x07) << 10);
-							if (IsEnemyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsEnemyPiece(board[i + _i * j], p)) break;
 						}
 						for (int _i = 10; board[i + _i * j] != 9; _i += 10)
 						{
-							if (IsFriendlyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsFriendlyPiece(board[i + _i * j], p)) break;
 							moves.Add((i & 0xFF) << 24 | ((i + _i * j) & 0xFF) << 16 | (Math.Abs(board[i + _i * j]) & 0x07) << 10);
-							if (IsEnemyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsEnemyPiece(board[i + _i * j], p)) break;
 						}
 						for (int _i = 11; board[i + _i * j] != 9; _i += 11)
 						{
-							if (IsFriendlyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsFriendlyPiece(board[i + _i * j], p)) break;
 							moves.Add((i & 0xFF) << 24 | ((i + _i * j) & 0xFF) << 16 | (Math.Abs(board[i + _i * j]) & 0x07) << 10);
-							if (IsEnemyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsEnemyPiece(board[i + _i * j], p)) break;
 						}
 						for (int _i = 9; board[i + _i * j] != 9; _i += 9)
 						{
-							if (IsFriendlyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsFriendlyPiece(board[i + _i * j], p)) break;
 							moves.Add((i & 0xFF) << 24 | ((i + _i * j) & 0xFF) << 16 | (Math.Abs(board[i + _i * j]) & 0x07) << 10);
-							if (IsEnemyPiece(board[i + _i * j], playerToMove)) break;
+							if (IsEnemyPiece(board[i + _i * j], p)) break;
 						}
 					}
 					break;
@@ -404,279 +503,224 @@ public class Board
 					{
 						for (int y = -1; y <= 1; y++)
 						{
-							if (!IsFriendlyPiece(board[i + x * 10 + y], playerToMove))
+							if (!IsFriendlyPiece(board[i + x * 10 + y], p) && board[i + x * 10 + y] != 9)
 							{
-								moves.Add((i & 0xFF) << 24 | ((i + x + 10 * y) & 0xFF) << 16 | (Math.Abs(board[i + x + 10 * y]) & 0x07) << 10);
+								moves.Add((i & 0xFF) << 24 | ((i + x * 10 + y) & 0xFF) << 16 | (Math.Abs(board[i + x * 10 + y]) & 0x07) << 10);
 							}
 						}
 					}
 
-					if (playerToMove == WHITE)
+					if (p == WHITE)
 					{
-						if (board[93] != 0 || board[94] != 0 || board[96] != 0 || board[97] != 0) break;
+						if (board[92] != 0 || board[93] != 0 || board[94] != 0 || board[96] != 0 || board[97] != 0) break;
 
 						//kingside
-						if (status.canCastleKW && board[98] == ROOK)
+						if (boardState.canCastleKW && board[98] == ROOK)
 						{
-							moves.Add((i & 0xFF) << 24 | (W_KCSQ & 0xFF) << 16 | F_WKC);
+							moves.Add(W_KCAST);
+
 						}
 						//queenside
-						if (status.canCastleQW && board[91] == ROOK)
+						if (boardState.canCastleQW && board[91] == ROOK)
 						{
-							moves.Add((i & 0xFF) << 24 | (W_QCSQ & 0xFF) << 16 | F_WQC);
+							moves.Add(W_QCAST);
 						}
 					}
-					else if (playerToMove == BLACK)
+					else
 					{
-						if (board[23] != 0 || board[24] != 0 || board[26] != 0 || board[27] != 0) break;
+						if (board[22] != 0 || board[23] != 0 || board[24] != 0 || board[26] != 0 || board[27] != 0) break;
 
 						//kingside
-						if (status.canCastleKB && board[28] == -ROOK)
+						if (boardState.canCastleKB && board[28] == -ROOK)
 						{
-							moves.Add((i & 0xFF) << 24 | (B_KCSQ & 0xFF) << 16 | F_BKC);
+							moves.Add(B_KCAST);
 						}
 						//queenside
-						if (status.canCastleQB && board[21] == -ROOK)
+						if (boardState.canCastleQB && board[21] == -ROOK)
 						{
-							moves.Add((i & 0xFF) << 24 | (B_QCSQ & 0xFF) << 16 | F_BQC);
+							moves.Add(B_QCAST);
 						}
 					}
 					break;
 			}
 		}
-		Console.WriteLine($"{moves.Count} pl");
+		//Console.WriteLine($"{moves.Count} pl");
 
 		//filter
 		for (int i = moves.Count - 1; i >= 0; i--)
 		{
 			int m = moves[i];
-			TestMove(m, true);
-			ulong c = ControlledSquares(-playerToMove), k = KingPosition(playerToMove);
-			/*PrintU64(c);
-			PrintU64(k);*/
+			//PrintMove(m);
+			MakeMove(m);
+			ulong c = ControlledSquares(boardState.playerToMove), k = KingPosition(-boardState.playerToMove);
+			//PrintU64(c);
+			//PrintU64(k);
 			if ((c & k) != 0) moves.RemoveAt(i);
-			TestMove(m, false);
+			UnmakeMove(m);
 		}
-		Console.WriteLine($"{moves.Count} l");
+		//Console.WriteLine($"{moves.Count} l");
 
 		return moves;
+	}
+
+	public void PerftDivide(int depth)
+	{
+		List<int> legalMoves = GenerateLegalMoves(boardState.playerToMove);
+		int n = 0;
+
+		foreach (int move in legalMoves)
+		{
+			MakeMove(move);
+			int k = Perft(depth - 1);
+			UnmakeMove(move);
+			Console.WriteLine($"{MoveToStr(move)}: {k}");
+			n += k;
+		}
+
+		Console.WriteLine($"total {n}");
 	}
 
 	public int Perft(int depth)
 	{
 		if (depth == 0) return 1;
 
-		List<int> legalMoves = GenerateLegalMoves();
+		List<int> legalMoves = GenerateLegalMoves(boardState.playerToMove);
 		int n = 0;
 
 		foreach (int move in legalMoves)
 		{
-			TestMove(move, true);
+			//PrintMove(move);
+			MakeMove(move);
 			n += Perft(depth - 1);
-			TestMove(move, false);
+			UnmakeMove(move);
 		}
 
 		return n;
 	}
 
-	void TestMove(int move, bool make)
+	public void MakeMove(int move)
 	{
 		int startSquare = move >> 24;
 		int targetSquare = (move & 0xFF0000) >> 16;
 
-		if (make)
-		{
-			board[targetSquare] = board[startSquare];
-			board[startSquare] = 0;
+		boardStates.Push(boardState);
 
-			if ((move & F_WKC) == F_WKC)
-			{
-				board[H1] = EMPTY;
-				board[H1 - 2] = ROOK;
-			}
-			else if ((move & F_WQC) == F_WQC)
-			{
-				board[A1] = EMPTY;
-				board[A1 + 3] = ROOK;
-			}
-			else if ((move & F_BKC) == F_BKC)
-			{
-				board[H8] = EMPTY;
-				board[H8 - 2] = ROOK;
-			}
-			else if ((move & F_BQC) == F_BQC)
-			{
-				board[A8] = EMPTY;
-				board[A8 + 3] = ROOK;
-			}
-		}
-		else
-		{
-			board[startSquare] = board[targetSquare];
-			board[targetSquare] = move & F_CP;
-
-			if ((move & F_WKC) == F_WKC)
-			{
-				board[H1] = ROOK;
-				board[H1 - 2] = EMPTY;
-			}
-			else if ((move & F_WQC) == F_WQC)
-			{
-				board[A1] = ROOK;
-				board[A1 + 3] = EMPTY;
-			}
-			else if ((move & F_BKC) == F_BKC)
-			{
-				board[H8] = ROOK;
-				board[H8 - 2] = EMPTY;
-			}
-			else if ((move & F_BQC) == F_BQC)
-			{
-				board[A8] = ROOK;
-				board[A8 + 3] = EMPTY;
-			}
-		}
-	}
-
-	void MakeMove(int move)
-	{
-		int startSquare = move >> 24;
-		int targetSquare = (move & 0xFF0000) >> 16;
+		int pieceMoved = board[startSquare];
 
 		board[targetSquare] = board[startSquare];
 		board[startSquare] = 0;
 
-		int pieceMoved = targetSquare;
-
-		if ((move & F_DMP) == F_DMP)
+		if ((move & F_EP) != 0)
 		{
-			status.enPassantSquare = playerToMove == WHITE ? targetSquare + 10 : targetSquare - 10;
-			return;
+			if (boardState.playerToMove == WHITE) board[targetSquare - 10] = EMPTY;
+			else board[targetSquare + 10] = EMPTY;
+		}
+
+		if ((move & F_PP) != 0)
+		{
+			board[targetSquare] = (move & F_PP) * boardState.playerToMove;
+		}
+
+		boardState.enPassantSquare = 0;
+		if ((move & F_PDM) == F_PDM)
+		{
+			boardState.enPassantSquare = boardState.playerToMove == WHITE ? targetSquare + 10 : targetSquare - 10;
 		}
 
 		if (pieceMoved == ROOK)
 		{
-			if (startSquare == A1) status.canCastleQW = false;
-			else if (startSquare == H1) status.canCastleKW = false;
-			return;
+			if (startSquare == A1) boardState.canCastleQW = false;
+			else if (startSquare == H1) boardState.canCastleKW = false;
 		}
 		else if (pieceMoved == -ROOK)
 		{
-			if (startSquare == A8) status.canCastleQB = false;
-			else if (startSquare == H8) status.canCastleKB = false;
-			return;
+			if (startSquare == A8) boardState.canCastleQB = false;
+			else if (startSquare == H8) boardState.canCastleKB = false;
 		}
 
 		if (pieceMoved == KING)
 		{
-			if ((move & F_WKC) == F_WKC)
+			if (move == W_KCAST)
 			{
 				board[H1] = EMPTY;
 				board[H1 - 2] = ROOK;
 			}
-			else if ((move & F_WQC) == F_WQC)
+			else if (move == W_QCAST)
 			{
 				board[A1] = EMPTY;
 				board[A1 + 3] = ROOK;
 			}
 
-			status.canCastleQW = false;
-			status.canCastleKW = false;
-			return;
+			boardState.canCastleQW = false;
+			boardState.canCastleKW = false;
 		}
 		else if (pieceMoved == -KING)
 		{
-			if ((move & F_BKC) == F_BKC)
+			if (move == B_KCAST)
 			{
 				board[H8] = EMPTY;
-				board[H8 - 2] = ROOK;
+				board[H8 - 2] = -ROOK;
 			}
-			else if ((move & F_BQC) == F_BQC)
+			else if (move == B_QCAST)
 			{
 				board[A8] = EMPTY;
-				board[A8 + 3] = ROOK;
+				board[A8 + 3] = -ROOK;
 			}
 
-			status.canCastleQB = false;
-			status.canCastleKB = false;
-			return;
+			boardState.canCastleQB = false;
+			boardState.canCastleKB = false;
 		}
 
-		if (playerToMove == WHITE) playerToMove = BLACK;
-		else playerToMove = WHITE;
+		if (boardState.playerToMove == WHITE) boardState.playerToMove = BLACK;
+		else boardState.playerToMove = WHITE;
 	}
 
-	void UnmakeMove(int move)
+	public void UnmakeMove(int move)
 	{
 		int startSquare = move >> 24;
 		int targetSquare = (move & 0xFF0000) >> 16;
 
-		board[startSquare] = board[targetSquare];
-		board[targetSquare] = move & F_CP;
+		BoardState previousState = boardStates.Pop();
 
-		int pieceMoved = startSquare;
+		int pieceMoved = board[targetSquare];
 
-		if ((move & F_DMP) == F_DMP)
+		board[startSquare] = (move & F_PP) != 0 ? PAWN * previousState.playerToMove : board[targetSquare];
+		board[targetSquare] = ((move & F_CP) >> 10) * -previousState.playerToMove;
+
+		if ((move & F_EP) != 0)
 		{
-			status.enPassantSquare = 0;
-			return;
-		}
-
-		if ((move & F_WKC) == F_WKC)
-		{
-
-		}
-
-		if (pieceMoved == ROOK)
-		{
-			if (startSquare == A1) status.canCastleQW = false;
-			else if (startSquare == H1) status.canCastleKW = false;
-			return;
-		}
-		else if (pieceMoved == -ROOK)
-		{
-			if (startSquare == A8) status.canCastleQB = false;
-			else if (startSquare == H8) status.canCastleKB = false;
-			return;
+			int capturedPawnSquare = previousState.playerToMove == WHITE ? targetSquare - 10 : targetSquare + 10;
+			board[capturedPawnSquare] = -previousState.playerToMove * PAWN;
 		}
 
 		if (pieceMoved == KING)
 		{
-			if ((move & F_WKC) == F_WKC)
+			if (move == W_KCAST)
 			{
-				board[H1] = EMPTY;
-				board[H1 - 2] = ROOK;
+				board[H1] = ROOK;
+				board[H1 - 2] = EMPTY;
 			}
-			else if ((move & F_WQC) == F_WQC)
+			else if (move == W_QCAST)
 			{
-				board[A1] = EMPTY;
-				board[A1 + 3] = ROOK;
+				board[A1] = ROOK;
+				board[A1 + 3] = EMPTY;
 			}
-
-			status.canCastleQW = false;
-			status.canCastleKW = false;
-			return;
 		}
 		else if (pieceMoved == -KING)
 		{
-			if ((move & F_BKC) == F_BKC)
+			if (move == B_KCAST)
 			{
-				board[H8] = EMPTY;
-				board[H8 - 2] = ROOK;
+				board[H8] = -ROOK;
+				board[H8 - 2] = EMPTY;
 			}
-			else if ((move & F_BQC) == F_BQC)
+			else if (move == B_QCAST)
 			{
-				board[A8] = EMPTY;
-				board[A8 + 3] = ROOK;
+				board[A8] = -ROOK;
+				board[A8 + 3] = EMPTY;
 			}
-
-			status.canCastleQB = false;
-			status.canCastleKB = false;
-			return;
 		}
 
-		if (playerToMove == WHITE) playerToMove = BLACK;
-		else playerToMove = WHITE;
+		boardState = previousState;
 	}
 
 	public ulong ControlledSquares(int player)
@@ -684,7 +728,7 @@ public class Board
 		ulong controlled = 0;
 		for (int i = 0; i < 120; i++)
 		{
-			if (!IsFriendlyPiece(board[i], player)) continue;
+			if (board[i] == 9 || !IsFriendlyPiece(board[i], player)) continue;
 			controlled |= ControlledSquaresForPiece(i);
 		}
 		return controlled;
@@ -698,7 +742,7 @@ public class Board
 		switch (Math.Abs(board[square]))
 		{
 			case PAWN:
-				if (board[square] > 0)
+				if (player == WHITE)
 				{
 					if (board[square - 11] != 9) controlled |= 1UL << (63 - IndexToSquare(square - 11));
 					if (board[square - 9] != 9) controlled |= 1UL << (63 - IndexToSquare(square - 9));
@@ -714,6 +758,7 @@ public class Board
 				if (board[square - 19] != 9) controlled |= 1UL << (63 - IndexToSquare(square - 19));
 				if (board[square - 12] != 9) controlled |= 1UL << (63 - IndexToSquare(square - 12));
 				if (board[square - 8] != 9) controlled |= 1UL << (63 - IndexToSquare(square - 8));
+				//Console.WriteLine($"{square + 21} {IndexToSquare(square+21)}");
 				if (board[square + 21] != 9) controlled |= 1UL << (63 - IndexToSquare(square + 21));
 				if (board[square + 19] != 9) controlled |= 1UL << (63 - IndexToSquare(square + 19));
 				if (board[square + 12] != 9) controlled |= 1UL << (63 - IndexToSquare(square + 12));
@@ -726,10 +771,12 @@ public class Board
 					for (int j = 9; board[square + i * j] != 9; j += 9)
 					{
 						controlled |= 1UL << (63 - IndexToSquare(square + i * j));
+						if (board[square + i * j] != EMPTY) break;
 					}
 					for (int j = 11; board[square + i * j] != 9; j += 11)
 					{
 						controlled |= 1UL << (63 - IndexToSquare(square + i * j));
+						if (board[square + i * j] != EMPTY) break;
 					}
 				}
 				return controlled;
@@ -741,10 +788,12 @@ public class Board
 					for (int j = 1; board[square + i * j] != 9; j++)
 					{
 						controlled |= 1UL << (63 - IndexToSquare(square + i * j));
+						if (board[square + i * j] != EMPTY) break;
 					}
 					for (int j = 10; board[square + i * j] != 9; j += 10)
 					{
 						controlled |= 1UL << (63 - IndexToSquare(square + i * j));
+						if (board[square + i * j] != EMPTY) break;
 					}
 				}
 				return controlled;
@@ -756,18 +805,22 @@ public class Board
 					for (int j = 1; board[square + i * j] != 9; j++)
 					{
 						controlled |= 1UL << (63 - IndexToSquare(square + i * j));
+						if (board[square + i * j] != EMPTY) break;
 					}
 					for (int j = 10; board[square + i * j] != 9; j += 10)
 					{
 						controlled |= 1UL << (63 - IndexToSquare(square + i * j));
+						if (board[square + i * j] != EMPTY) break;
 					}
 					for (int j = 9; board[square + i * j] != 9; j += 9)
 					{
 						controlled |= 1UL << (63 - IndexToSquare(square + i * j));
+						if (board[square + i * j] != EMPTY) break;
 					}
 					for (int j = 11; board[square + i * j] != 9; j += 11)
 					{
 						controlled |= 1UL << (63 - IndexToSquare(square + i * j));
+						if (board[square + i * j] != EMPTY) break;
 					}
 				}
 				return controlled;
@@ -812,12 +865,29 @@ public class Board
 	public void PrintMove(int move)
 	{
 		int startSquare = move >> 24, targetSquare = (move & 0xFF0000) >> 16;
-		Console.Write($"{SquareToStr(SquareToIndex(startSquare))}{SquareToStr(SquareToIndex(targetSquare))}\t");
+		Console.Write($"{MoveToStr(move)}\t");
 		string b = Convert.ToString(move, 2).PadLeft(32, '0');
+		b = b.Insert(29, "_");
 		b = b.Insert(22, "_");
 		b = b.Insert(18, "_");
 		b = b.Insert(16, "_");
 		b = b.Insert(8, "_");
-		Console.WriteLine($"{b}\tcapt {(move & F_CP) >> 10}");
+		Console.WriteLine($"{b}\tcapt {(move & F_CP) >> 10}\tpr {(move & F_PP)}\tpdm {(move & F_PDM) >> 3}\tep {(move & F_EP) >> 14}");
+	}
+
+	public int StrToMove(string m)
+	{
+		if (m.Length < 4) return 0;
+
+		int s = SquareToIndex((m[0] - 'a') + (8 - (m[1] - '0')) * 8);
+		int e = SquareToIndex((m[2] - 'a') + (8 - (m[3] - '0')) * 8);
+
+		return (s & 0xFF) << 24 | (e & 0xFF) << 16 | (Math.Abs(board[e]) & 0xFF) << 10;
+	}
+
+	public string MoveToStr(int m)
+	{
+		int startSquare = m >> 24, targetSquare = (m & 0xFF0000) >> 16;
+		return $"{SquareToStr(IndexToSquare(startSquare))}{SquareToStr(IndexToSquare(targetSquare))}";
 	}
 }
